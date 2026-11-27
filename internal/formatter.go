@@ -1508,8 +1508,11 @@ func (n *SubqueryExprNode) FormatSQL(ctx context.Context) (string, error) {
 	if n.node == nil {
 		return "", nil
 	}
-	columnNames := &arraySubqueryColumnNames{}
-	ctx = withArraySubqueryColumnName(ctx, columnNames)
+	outerColumns, err := n.node.ParameterListSize()
+	if err != nil {
+		return "", err
+	}
+	ctx = withSubqueryScope(ctx, &subqueryScope{hasOuterColumns: outerColumns > 0})
 	sql, err := newNode(m1(n.node.Subquery())).FormatSQL(ctx)
 	if err != nil {
 		return "", err
@@ -1610,11 +1613,18 @@ func (n *TableScanNode) FormatSQL(ctx context.Context) (string, error) {
 	return fmt.Sprintf("(SELECT %s FROM `%s`)", strings.Join(columns, ","), tableName), nil
 }
 
+type joinPredicateScope int
+
+const (
+	explicitJoin joinPredicateScope = iota
+	correlatedFilter
+)
+
 // A resolved INT64 column is stored as a SQLite integer. Expose direct
 // column equalities and their enclosing conjunction to the query planner so
 // it can seek matching rows. Keep casts, disjunctions, and encoded types on
 // their existing GoogleSQL comparison path.
-func formatJoinPredicate(ctx context.Context, predicate googlesql.ResolvedExprNode) (string, error) {
+func formatJoinPredicate(ctx context.Context, predicate googlesql.ResolvedExprNode, scope joinPredicateScope) (string, error) {
 	type conjunct struct {
 		expr    googlesql.ResolvedExprNode
 		equalTo googlesql.ResolvedExprNode
@@ -1649,7 +1659,7 @@ func formatJoinPredicate(ctx context.Context, predicate googlesql.ResolvedExprNo
 				if err != nil {
 					return err
 				}
-				key, err := isInt64ColumnPair(args)
+				key, err := isInt64ColumnPair(args, scope)
 				if err != nil {
 					return err
 				}
@@ -1687,15 +1697,28 @@ func formatJoinPredicate(ctx context.Context, predicate googlesql.ResolvedExprNo
 	return strings.Join(parts, " AND "), nil
 }
 
-func isInt64ColumnPair(args []googlesql.ResolvedExprNode) (bool, error) {
+func isInt64ColumnPair(args []googlesql.ResolvedExprNode, scope joinPredicateScope) (bool, error) {
 	if len(args) != 2 {
 		return false, nil
 	}
-	for _, arg := range args {
-		ref, ok := arg.(*googlesql.ResolvedColumnRef)
-		if !ok {
-			return false, nil
+	left, leftOK := args[0].(*googlesql.ResolvedColumnRef)
+	right, rightOK := args[1].(*googlesql.ResolvedColumnRef)
+	if !leftOK || !rightOK {
+		return false, nil
+	}
+	if scope == correlatedFilter {
+		// A correlated join compares columns on opposite sides of the
+		// subquery boundary. Leave ordinary row filters to the formatter.
+		leftOuter, err := left.IsCorrelated()
+		if err != nil {
+			return false, err
 		}
+		rightOuter, err := right.IsCorrelated()
+		if err != nil || leftOuter == rightOuter {
+			return false, err
+		}
+	}
+	for _, ref := range [...]*googlesql.ResolvedColumnRef{left, right} {
 		typ, err := ref.Type()
 		if err != nil || typ == nil {
 			return false, err
@@ -1733,7 +1756,7 @@ func (n *JoinScanNode) FormatSQL(ctx context.Context) (string, error) {
 	if predicate == nil {
 		return fmt.Sprintf("%s CROSS JOIN %s", left, right), nil
 	}
-	joinExpr, err := formatJoinPredicate(ctx, predicate)
+	joinExpr, err := formatJoinPredicate(ctx, predicate, explicitJoin)
 	if err != nil {
 		return "", err
 	}
@@ -1824,7 +1847,16 @@ func (n *FilterScanNode) FormatSQL(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	filter, err := newNode(m1(n.node.FilterExpr())).FormatSQL(ctx)
+	predicate, err := n.node.FilterExpr()
+	if err != nil {
+		return "", err
+	}
+	var filter string
+	if scope := subqueryScopeFromContext(ctx); scope != nil && scope.hasOuterColumns {
+		filter, err = formatJoinPredicate(ctx, predicate, correlatedFilter)
+	} else {
+		filter, err = newNode(predicate).FormatSQL(ctx)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -2573,9 +2605,8 @@ func (n *ComputedColumnNode) FormatSQL(ctx context.Context) (string, error) {
 	query := fmt.Sprintf("%s AS `%s`", expr, uniqueColumnName(ctx, col))
 	columnMap := columnRefMap(ctx)
 	columnMap[uniqueName] = query
-	arraySubqueryColumnNames := arraySubqueryColumnNameFromContext(ctx)
-	if arraySubqueryColumnNames != nil {
-		arraySubqueryColumnNames.names = append(arraySubqueryColumnNames.names, fmt.Sprintf("`%s`", m1(col.Name())))
+	if scope := subqueryScopeFromContext(ctx); scope != nil {
+		scope.columnNames = append(scope.columnNames, fmt.Sprintf("`%s`", m1(col.Name())))
 	}
 	return query, nil
 }

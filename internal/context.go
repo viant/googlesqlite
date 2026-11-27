@@ -21,7 +21,7 @@ type (
 	analyticPartitionColumnNamesKey struct{}
 	analyticInputScanKey            struct{}
 	analyticEmulationFlagKey        struct{}
-	arraySubqueryColumnNameKey      struct{}
+	subqueryScopeKey                struct{}
 	currentTimeKey                  struct{}
 	tableNameToColumnListMapKey     struct{}
 	useColumnIDKey                  struct{}
@@ -229,20 +229,21 @@ func markAnalyticEmulationUsed(ctx context.Context) {
 	}
 }
 
-type arraySubqueryColumnNames struct {
-	names []string
+type subqueryScope struct {
+	columnNames     []string
+	hasOuterColumns bool
 }
 
-func withArraySubqueryColumnName(ctx context.Context, v *arraySubqueryColumnNames) context.Context {
-	return context.WithValue(ctx, arraySubqueryColumnNameKey{}, v)
+func withSubqueryScope(ctx context.Context, v *subqueryScope) context.Context {
+	return context.WithValue(ctx, subqueryScopeKey{}, v)
 }
 
-func arraySubqueryColumnNameFromContext(ctx context.Context) *arraySubqueryColumnNames {
-	value := ctx.Value(arraySubqueryColumnNameKey{})
+func subqueryScopeFromContext(ctx context.Context) *subqueryScope {
+	value := ctx.Value(subqueryScopeKey{})
 	if value == nil {
 		return nil
 	}
-	return value.(*arraySubqueryColumnNames)
+	return value.(*subqueryScope)
 }
 
 func withUseColumnID(ctx context.Context) context.Context {
