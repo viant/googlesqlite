@@ -1610,6 +1610,104 @@ func (n *TableScanNode) FormatSQL(ctx context.Context) (string, error) {
 	return fmt.Sprintf("(SELECT %s FROM `%s`)", strings.Join(columns, ","), tableName), nil
 }
 
+// A resolved INT64 column is stored as a SQLite integer. Expose direct
+// column equalities and their enclosing conjunction to the query planner so
+// it can seek matching rows. Keep casts, disjunctions, and encoded types on
+// their existing GoogleSQL comparison path.
+func formatJoinPredicate(ctx context.Context, predicate googlesql.ResolvedExprNode) (string, error) {
+	type conjunct struct {
+		expr    googlesql.ResolvedExprNode
+		equalTo googlesql.ResolvedExprNode
+	}
+	var terms []conjunct
+	var hasKey bool
+	var collect func(googlesql.ResolvedExprNode) error
+	collect = func(expr googlesql.ResolvedExprNode) error {
+		if call, ok := expr.(*googlesql.ResolvedFunctionCall); ok {
+			fn, err := call.Function()
+			if err != nil {
+				return err
+			}
+			name, err := fn.FullName(false)
+			if err != nil {
+				return err
+			}
+			switch name {
+			case "$and":
+				args, err := call.ArgumentList()
+				if err != nil {
+					return err
+				}
+				for _, arg := range args {
+					if err := collect(arg); err != nil {
+						return err
+					}
+				}
+				return nil
+			case "$equal":
+				args, err := call.ArgumentList()
+				if err != nil {
+					return err
+				}
+				key, err := isInt64ColumnPair(args)
+				if err != nil {
+					return err
+				}
+				if key {
+					terms = append(terms, conjunct{expr: args[0], equalTo: args[1]})
+					hasKey = true
+					return nil
+				}
+			}
+		}
+		terms = append(terms, conjunct{expr: expr})
+		return nil
+	}
+	if err := collect(predicate); err != nil {
+		return "", err
+	}
+	if !hasKey {
+		return newNode(predicate).FormatSQL(ctx)
+	}
+	parts := make([]string, 0, len(terms))
+	for _, term := range terms {
+		sql, err := newNode(term.expr).FormatSQL(ctx)
+		if err != nil {
+			return "", err
+		}
+		if term.equalTo != nil {
+			rhs, err := newNode(term.equalTo).FormatSQL(ctx)
+			if err != nil {
+				return "", err
+			}
+			sql = fmt.Sprintf("(%s) = (%s)", sql, rhs)
+		}
+		parts = append(parts, "("+sql+")")
+	}
+	return strings.Join(parts, " AND "), nil
+}
+
+func isInt64ColumnPair(args []googlesql.ResolvedExprNode) (bool, error) {
+	if len(args) != 2 {
+		return false, nil
+	}
+	for _, arg := range args {
+		ref, ok := arg.(*googlesql.ResolvedColumnRef)
+		if !ok {
+			return false, nil
+		}
+		typ, err := ref.Type()
+		if err != nil || typ == nil {
+			return false, err
+		}
+		kind, err := typ.Kind()
+		if err != nil || kind != googlesql.TypeKindTypeInt64 {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (n *JoinScanNode) FormatSQL(ctx context.Context) (string, error) {
 	if n.node == nil {
 		return "", nil
@@ -1628,10 +1726,14 @@ func (n *JoinScanNode) FormatSQL(ctx context.Context) (string, error) {
 	if getInputPattern(right) == InputNeedsWrap {
 		right = fmt.Sprintf("(%s)", right)
 	}
-	if m1(n.node.JoinExpr()) == nil {
+	predicate, err := n.node.JoinExpr()
+	if err != nil {
+		return "", err
+	}
+	if predicate == nil {
 		return fmt.Sprintf("%s CROSS JOIN %s", left, right), nil
 	}
-	joinExpr, err := newNode(m1(n.node.JoinExpr())).FormatSQL(ctx)
+	joinExpr, err := formatJoinPredicate(ctx, predicate)
 	if err != nil {
 		return "", err
 	}
