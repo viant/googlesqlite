@@ -265,8 +265,7 @@ func bytesValueFromLiteral(lit string) value.BytesValue {
 }
 
 func dateValueFromLiteral(days int64) value.DateValue {
-	t := time.Unix(int64(time.Duration(days)*24*(time.Hour/time.Second)), 0)
-	return value.DateValue(t)
+	return value.DateValue(value.DateFromUnixDays(days))
 }
 
 const (

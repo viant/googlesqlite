@@ -109,8 +109,14 @@ func parseTimestamp(timestamp string, loc *time.Location) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("failed to parse timestamp. unexpected format %s", timestamp)
 }
 
+// DateFromUnixDays represents a civil date at UTC midnight. Using seconds
+// keeps the full SQL DATE range outside the limits of a nanosecond duration.
+func DateFromUnixDays(days int64) time.Time {
+	return time.Unix(days*86400, 0).UTC()
+}
+
 func DateFromInt64Value(v int64) (time.Time, error) {
-	return time.Unix(0, 0).Add(time.Duration(v) * 24 * time.Hour), nil
+	return DateFromUnixDays(v), nil
 }
 
 func TimestampFromFloatValue(f float64) (time.Time, error) {
