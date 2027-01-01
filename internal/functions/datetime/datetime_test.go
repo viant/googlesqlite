@@ -83,6 +83,54 @@ func TestBindDatetimeFromTimestampZone(t *testing.T) {
 	}
 }
 
+func TestBindDatetimeFromString(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"2027-01-01 12:00:00", "2027-01-01T12:00:00"},
+		{"2024-02-29T12:34:56.123456", "2024-02-29T12:34:56.123456"},
+		{"0001-1-2t3:4:5.6", "0001-01-02T03:04:05.6"},
+		{"9999-12-31", "9999-12-31T00:00:00"},
+		{"2016-12-31 23:59:60.9", "2017-01-01T00:00:00"},
+	} {
+		got, err := BindDatetime(value.StringValue(tc.input))
+		if err != nil {
+			t.Errorf("DATETIME(%q): %v", tc.input, err)
+			continue
+		}
+		datetime, ok := got.(value.DatetimeValue)
+		if !ok {
+			t.Errorf("DATETIME(%q) returned %T, want DatetimeValue", tc.input, got)
+			continue
+		}
+		if s, _ := datetime.ToString(); s != tc.want {
+			t.Errorf("DATETIME(%q) = %q, want %q", tc.input, s, tc.want)
+		}
+	}
+	for _, input := range []string{
+		"2023-02-29", "0000-01-01", "10000-01-01", "9999-12-31 23:59:60",
+		"2027-01-01 24:00:00", "2027-01-01 12:60:00", "2027-01-01 12:00:61",
+		"2027-01-01T12:00:00Z", "2027-01-01 12:00:00+02:00", "2027-01-01 12:00:00 UTC",
+		"2027-01-01 12:00", "12:00:00", "2027-01-01  12:00:00", "2027-01-01 ",
+		"2027-01-01 12:00:00.1234567", "2027-01-01 12:00:00,123",
+	} {
+		if _, err := BindDatetime(value.StringValue(input)); err == nil {
+			t.Errorf("DATETIME(%q) accepted invalid input", input)
+		}
+	}
+}
+
+func TestBindDatetimeIdentity(t *testing.T) {
+	want := value.DatetimeValue(gotime.Date(2027, 1, 1, 12, 0, 0, 123456000, gotime.UTC))
+	got, err := BindDatetime(want)
+	if err != nil || got != want {
+		t.Fatalf("DATETIME(%v) = %v, %v", want, got, err)
+	}
+	for _, input := range []value.Value{want, value.StringValue("2027-01-01")} {
+		if _, err := BindDatetime(input, value.StringValue("UTC")); err == nil {
+			t.Errorf("DATETIME(%T, STRING) accepted unsupported arguments", input)
+		}
+	}
+}
+
 func TestBindDatetimeNullPropagation(t *testing.T) {
 	got, _ := BindDatetime(nil)
 	if got != nil {
@@ -94,7 +142,7 @@ func TestBindDatetimeArityAndType(t *testing.T) {
 	if _, err := BindDatetime(); err == nil {
 		t.Fatalf("arity error expected")
 	}
-	if _, err := BindDatetime(value.StringValue("nope")); err == nil {
+	if _, err := BindDatetime(value.IntValue(1)); err == nil {
 		t.Fatalf("invalid first arg type should error")
 	}
 }

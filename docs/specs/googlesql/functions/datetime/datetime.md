@@ -13,15 +13,16 @@ testdata: testdata/specs/googlesql/functions/datetime/datetime.yaml
 
 ## Summary
 
-Constructs a `DATETIME` value from individual `INT64` date and time
-parts, from a `DATE` (with an optional `TIME`), or from a `TIMESTAMP`
-(with an optional time zone).
+Constructs a `DATETIME` value from date and time parts, a `DATE`, a
+`TIMESTAMP`, a civil date-time `STRING`, or an existing `DATETIME`.
 
 ## Signatures
 
 - `DATETIME(year, month, day, hour, minute, second)`
 - `DATETIME(date_expression[, time_expression])`
 - `DATETIME(timestamp_expression[, time_zone])`
+- `DATETIME(string_expression)`
+- `DATETIME(datetime_expression)`
 
 ## Behavior
 
@@ -34,6 +35,10 @@ parts, from a `DATE` (with an optional `TIME`), or from a `TIMESTAMP`
   parts in the supplied time zone.
 - When no time zone is supplied to the `TIMESTAMP` form, the
   implementation-defined default time zone is used.
+- The `STRING` form parses a civil date and optional time to microsecond
+  precision. Date-only strings default to midnight. Time zone suffixes
+  and fractional seconds with more than six digits cause errors.
+- The `DATETIME` form returns the supplied value unchanged.
 
 ## Examples
 

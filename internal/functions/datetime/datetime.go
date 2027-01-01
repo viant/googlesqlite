@@ -76,6 +76,18 @@ func DATETIME(args ...value.Value) (value.Value, error) {
 	if len(args) != 1 && len(args) != 2 {
 		return nil, fmt.Errorf("DATETIME: invalid number of arguments: got %d, want 1 or 2", len(args))
 	}
+	if len(args) == 1 {
+		switch v := args[0].(type) {
+		case value.DatetimeValue:
+			return v, nil
+		case value.StringValue:
+			t, err := value.ParseDatetimeMicros(string(v))
+			if err != nil {
+				return nil, fmt.Errorf("DATETIME: %w", err)
+			}
+			return value.DatetimeValue(t), nil
+		}
+	}
 	switch v := args[0].(type) {
 	case value.DateValue:
 		t, err := v.ToTime()
@@ -117,7 +129,7 @@ func DATETIME(args ...value.Value) (value.Value, error) {
 		}
 		return value.DatetimeValue(t), nil
 	}
-	return nil, fmt.Errorf("DATETIME: first argument must be DATE or TIMESTAMP type")
+	return nil, fmt.Errorf("DATETIME: unsupported argument types")
 }
 
 // BindDatetime short-circuits to NULL when any argument is NULL;

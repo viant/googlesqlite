@@ -6,3 +6,25 @@ cases:
     expected:
       rows:
         - ["2024-03-15T12:30:45"]
+  - desc: construct datetime from a string column with microseconds
+    sql: |
+      SELECT CAST(DATETIME(input) AS STRING)
+      FROM (SELECT '2027-01-01 12:00:00.123456' AS input)
+    expected:
+      rows:
+        - ["2027-01-01T12:00:00.123456"]
+  - desc: datetime identity
+    sql: SELECT CAST(DATETIME(DATETIME '2024-02-29 12:34:56.123456') AS STRING)
+    expected:
+      rows:
+        - ["2024-02-29T12:34:56.123456"]
+  - desc: null string produces null datetime
+    sql: SELECT CAST(DATETIME(CAST(NULL AS STRING)) AS STRING)
+    expected:
+      rows:
+        - [null]
+  - desc: a datetime string cannot have a time zone
+    sql: SELECT DATETIME('2027-01-01 12:00:00+02:00')
+    expected:
+      error:
+        contains: "invalid datetime string"

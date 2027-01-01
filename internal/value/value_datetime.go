@@ -3,12 +3,52 @@ package value
 import (
 	"fmt"
 	"math/big"
+	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/goccy/googlesqlite/internal/intervalvalue"
 )
 
 type DatetimeValue time.Time
+
+var datetimeMicrosRe = regexp.MustCompile(`^([0-9]{4}-[0-9]{1,2}-[0-9]{1,2})(?:[ Tt]([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2})(?:\.([0-9]{1,6}))?)?$`)
+
+// ParseDatetimeMicros parses a GoogleSQL civil datetime at microsecond precision.
+func ParseDatetimeMicros(s string) (time.Time, error) {
+	parts := datetimeMicrosRe.FindStringSubmatch(s)
+	invalid := func() (time.Time, error) {
+		return time.Time{}, fmt.Errorf("invalid datetime string %q", s)
+	}
+	if parts == nil {
+		return invalid()
+	}
+	date, err := time.Parse("2006-1-2", parts[1])
+	if err != nil || date.Year() == 0 {
+		return invalid()
+	}
+	if parts[2] == "" {
+		return date, nil
+	}
+	// The pattern guarantees that each clock field contains at most two digits.
+	hour, _ := strconv.Atoi(parts[2])
+	minute, _ := strconv.Atoi(parts[3])
+	second, _ := strconv.Atoi(parts[4])
+	if hour > 23 || minute > 59 || second > 60 {
+		return invalid()
+	}
+	micros, _ := strconv.Atoi((parts[5] + "000000")[:6])
+	if second == 60 {
+		// GoogleSQL normalizes leap seconds to the start of the next minute.
+		micros = 0
+	}
+	year, month, day := date.Date()
+	result := time.Date(year, month, day, hour, minute, second, micros*1000, time.UTC)
+	if result.Year() > 9999 {
+		return invalid()
+	}
+	return result, nil
+}
 
 func (d DatetimeValue) Add(v Value) (Value, error) {
 	src := time.Time(d)
